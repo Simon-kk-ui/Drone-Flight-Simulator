@@ -1,0 +1,36 @@
+{
+  "asset": "UF_Block_Waterfront_A_001",
+  "blender": "5.2.2 LTS",
+  "units": "meters",
+  "core_size_m": [
+    150,
+    150
+  ],
+  "objects": 5679,
+  "visible_mesh_objects": 5496,
+  "unique_meshes": 398,
+  "base_triangles_including_instances": 746736,
+  "collision_objects": 160,
+  "landable_surfaces": 21,
+  "materials": 27,
+  "texture_files": 24,
+  "community_roof_elevation_m": 12.049999999999999,
+  "roof_training_area_m": [
+    12,
+    12
+  ],
+  "cameras": [
+    "aerial",
+    "rooftop",
+    "street",
+    "rear",
+    "plan"
+  ],
+  "render_device": "GPU",
+  "limits": [
+    "Reference-based modeled sample, not a photographic reconstruction.",
+    "No UE5 import or flight behavior has been tested.",
+    "Generated PBR normal maps use OpenGL green orientation; UE material import needs green-channel conversion.",
+    "Convex box proxies are prepared; rotating propellers and full drone collision remain future work."
+  ]
+}

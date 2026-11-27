@@ -1,0 +1,93 @@
+{
+  "units": "meters in Blender; verify 1m cube as 100cm in UE",
+  "status": "FBX exported; UE import NOT tested",
+  "assets": [
+    {
+      "mesh": "SM_UF_BLD_Community_A_001",
+      "file": "SM_UF_BLD_Community_A_001.fbx",
+      "blender_origin_m": [
+        25,
+        29,
+        0
+      ],
+      "dimensions_m": [
+        24.900001525878906,
+        24.05000114440918,
+        18.049999237060547
+      ],
+      "collision_count": 19,
+      "material_slots": 12,
+      "triangles": 28056
+    },
+    {
+      "mesh": "SM_UF_BLD_Residential_A_001",
+      "file": "SM_UF_BLD_Residential_A_001.fbx",
+      "blender_origin_m": [
+        -53,
+        39,
+        0
+      ],
+      "dimensions_m": [
+        26.89999771118164,
+        22.05000114440918,
+        22.100000381469727
+      ],
+      "collision_count": 45,
+      "material_slots": 9,
+      "triangles": 51532
+    },
+    {
+      "mesh": "SM_UF_BLD_Office_A_001",
+      "file": "SM_UF_BLD_Office_A_001.fbx",
+      "blender_origin_m": [
+        54,
+        55,
+        0
+      ],
+      "dimensions_m": [
+        24.89999771118164,
+        28.049999237060547,
+        29.899999618530273
+      ],
+      "collision_count": 17,
+      "material_slots": 9,
+      "triangles": 40944
+    },
+    {
+      "mesh": "SM_UF_BLD_Retail_A_001",
+      "file": "SM_UF_BLD_Retail_A_001.fbx",
+      "blender_origin_m": [
+        -53,
+        19,
+        0
+      ],
+      "dimensions_m": [
+        28.89999771118164,
+        16.049999237060547,
+        6.140000343322754
+      ],
+      "collision_count": 12,
+      "material_slots": 12,
+      "triangles": 11100
+    },
+    {
+      "mesh": "SM_UF_TR_GroundPractice_A_001",
+      "file": "SM_UF_TR_GroundPractice_A_001.fbx",
+      "blender_origin_m": [
+        29,
+        -31,
+        0
+      ],
+      "dimensions_m": [
+        56.349998474121094,
+        28.89999771118164,
+        4.629621982574463
+      ],
+      "collision_count": 19,
+      "material_slots": 6,
+      "triangles": 6364
+    }
+  ],
+  "material_setup": "Rebuild shared UE materials from supplied BC/ORM/NRM textures. ORM: R=AO G=roughness B=metallic. Flip normal green channel for UE.",
+  "placement": "Origin locations are Blender +X east, +Y north, +Z up; check coordinate conversion with calibration before placing automatically."
+}

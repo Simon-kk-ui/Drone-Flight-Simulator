@@ -1,0 +1,65 @@
+{
+  "test": "Blender FBX export/import; UE not tested",
+  "results": [
+    {
+      "file": "SM_UF_BLD_Community_A_001.fbx",
+      "dimensions_m": [
+        24.900001525878906,
+        24.05000114440918,
+        18.049999237060547
+      ],
+      "collision_count": 19,
+      "pass": true
+    },
+    {
+      "file": "SM_UF_BLD_Office_A_001.fbx",
+      "dimensions_m": [
+        24.89999771118164,
+        28.049999237060547,
+        29.899999618530273
+      ],
+      "collision_count": 17,
+      "pass": true
+    },
+    {
+      "file": "SM_UF_BLD_Residential_A_001.fbx",
+      "dimensions_m": [
+        26.89999771118164,
+        22.05000114440918,
+        22.100000381469727
+      ],
+      "collision_count": 45,
+      "pass": true
+    },
+    {
+      "file": "SM_UF_BLD_Retail_A_001.fbx",
+      "dimensions_m": [
+        28.89999771118164,
+        16.049999237060547,
+        6.140000343322754
+      ],
+      "collision_count": 12,
+      "pass": true
+    },
+    {
+      "file": "SM_UF_Calibration_1m.fbx",
+      "dimensions_m": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "collision_count": 0,
+      "pass": true
+    },
+    {
+      "file": "SM_UF_TR_GroundPractice_A_001.fbx",
+      "dimensions_m": [
+        56.349998474121094,
+        28.89999771118164,
+        4.629621982574463
+      ],
+      "collision_count": 19,
+      "pass": true
+    }
+  ]
+}

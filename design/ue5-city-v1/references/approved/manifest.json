@@ -1,0 +1,27 @@
+[
+  {
+    "source": "D:\\读研\\无人机飞行模拟器【图片】\\风格参考图",
+    "copy": "D:\\读研\\无人机飞行模拟器\\design\\ue5-city-v1\\references\\approved\\REF_User_StreetStyle.png",
+    "role": "user-supplied design reference; numeric asset spec takes precedence over image annotations"
+  },
+  {
+    "source": "D:\\读研\\无人机飞行模拟器【图片】\\环境与配色参考",
+    "copy": "D:\\读研\\无人机飞行模拟器\\design\\ue5-city-v1\\references\\approved\\REF_User_Materials.png",
+    "role": "user-supplied design reference; numeric asset spec takes precedence over image annotations"
+  },
+  {
+    "source": "D:\\读研\\无人机飞行模拟器【图片】\\无人机飞行训练场",
+    "copy": "D:\\读研\\无人机飞行模拟器\\design\\ue5-city-v1\\references\\approved\\REF_User_RooftopTraining.png",
+    "role": "user-supplied design reference; numeric asset spec takes precedence over image annotations"
+  },
+  {
+    "source": "D:\\读研\\无人机飞行模拟器【图片】\\整体参考",
+    "copy": "D:\\读研\\无人机飞行模拟器\\design\\ue5-city-v1\\references\\approved\\REF_User_CityAerial.png",
+    "role": "user-supplied design reference; numeric asset spec takes precedence over image annotations"
+  },
+  {
+    "source": "D:\\读研\\无人机飞行模拟器【图片】\\现代中国城市无人机飞行设计图.png",
+    "copy": "D:\\读研\\无人机飞行模拟器\\design\\ue5-city-v1\\references\\approved\\REF_User_CityDesignSheet.png",
+    "role": "user-supplied design reference; numeric asset spec takes precedence over image annotations"
+  }
+]
