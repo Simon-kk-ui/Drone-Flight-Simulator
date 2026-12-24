@@ -35,11 +35,13 @@ const gateways=[relay]
 if(room&&relay!==originWS)gateways.push('wss://nuaa-flight-link.pages.dev')
 const pagesSite=location.hostname==='simon-kk-ui.github.io'
 if((pagesSite||location.hostname==='nanhang-zai-ai-wo-yi-ci.netlify.app')&&/^[a-f0-9]{32}$/.test(room))gateways.push('https')
+if(pagesSite&&gateways.length===3)gateways.push('https-direct')
 function httpsControl(){
+ const base=pagesSite?(route===2?'https://nuaa-flight-link.pages.dev':relay.replace('wss:','https:'))+'/link/':'/flight-link/'
  const abort=new AbortController()
  let pending=0,reading=false,videoAt=0,ack=0
  const post=async m=>{
-   const r=await fetch((pagesSite?relay.replace('wss:','https:')+'/link/':'/flight-link/')+room,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...m,id,token,key}),signal:abort.signal,cache:'no-store',redirect:'error'})
+   const r=await fetch(base+room,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...m,id,token,key}),signal:abort.signal,cache:'no-store',redirect:'error'})
    if(!r.ok)throw Error('HTTP '+r.status)
    return r
  }
@@ -85,9 +87,9 @@ const pads=['left','right'].map((name,n)=>{
  target[j]=gain*x/m;target[j+1]=gain*y/m
  if(!n&&Math.abs(y)>.1)action=''
  // Coalesce both touch contacts into a single latest snapshot per turn.
- if(!queued&&performance.now()-lastSend>=(route===2?65:route?32:15)){
+ if(!queued&&performance.now()-lastSend>=(route>=2?65:route?32:15)){
    queued=true
-   setTimeout(()=>{queued=false;if(performance.now()-lastSend>=(route===2?65:route?32:15))send()},0)
+   setTimeout(()=>{queued=false;if(performance.now()-lastSend>=(route>=2?65:route?32:15))send()},0)
  }
  k.style.transform='translate('+x/m*r.width*.34+'px,'+y/m*r.width*.34+'px)'
  }
@@ -141,7 +143,7 @@ const awaiting=new Map()
 function send(){
  if(socket?.readyState!==1||document.hidden)return
  if(socket.bufferedAmount>380)return
- if(room&&route!==2){
+ if(room&&route<2){
    const now=performance.now()
    if(!key)return
    if(offset===undefined){if(now-lastProbe<300)return;lastProbe=now}
@@ -157,7 +159,7 @@ function open(){
  drop();awaiting.clear();bad=0;lastProbe=0;interval=30;started=Date.now();best=Infinity;offset=undefined;last=frame=0;expired=false
 
  videoRoute=route
- const s=socket=route===2?httpsControl():new WebSocket(endpoint(route)+'/control')
+ const s=socket=route>=2?httpsControl():new WebSocket(endpoint(route)+'/control')
  function failover(){route=(route+1)%gateways.length;retry()}
  if(gateways.length>1)handshake=setTimeout(()=>{if(socket===s&&!key){trace('gateway-timeout',route);failover()}},4500)
  trace('connecting');s.onerror=()=>trace('ws-error');s.binaryType='arraybuffer'
@@ -177,11 +179,14 @@ function open(){
  return
  }
  const m=JSON.parse(e.data),now=Date.now()
- if(m.reset){if(m.key){clearTimeout(handshake);key=m.key;if(route!==2)video(s)}sid=m.sid||sid;trace("reset-neutral");reset();send();return}
+ if(m.reset){if(m.key){clearTimeout(handshake);key=m.key;if(route<2)video(s)}sid=m.sid||sid;trace("reset-neutral");reset();send();return}
  if(m.pong&&room){
    const elapsed=now-m.pong
    trace('route-rtt',{route,elapsed,peak:m.peak,drops:m.drops,edge:m.colo,host:m.hostEdge})
-   if(route!==2){
+   if(pagesSite&&route>=2&&now-started>7000&&now-Math.max(last,started)>6000){
+       trace('https-no-control',route);failover();return
+   }
+   if(route<2){
      interval=elapsed>260?48:elapsed>170?34:25
      bad=elapsed>=350&&now-last>600?bad+1:0
      if((elapsed>1200&&bad)||bad>=2||(awaiting.size>=9&&now-last>2000&&now-started>2500)){
@@ -189,14 +194,14 @@ function open(){
      }
    }
  }
- if(m.pong){heartbeat=now;ping=now-m.pong;trace("heartbeat-rx",ping);attempt=0;if(ping>=0&&ping<(route===2?600:350)&&(ping<best||offset===undefined||Math.abs(m.time-(now+m.pong)/2-offset)>180)){best=ping;offset=m.time-(now+m.pong)/2};return}
+ if(m.pong){heartbeat=now;ping=now-m.pong;trace("heartbeat-rx",ping);attempt=0;if(ping>=0&&ping<(route>=2?600:350)&&(ping<best||offset===undefined||Math.abs(m.time-(now+m.pong)/2-offset)>180)){best=ping;offset=m.time-(now+m.pong)/2};return}
  if(m.ack||m.sync){
    const stamp=m.ack||m.sync
    for(const t of awaiting.keys())if(t<=stamp)awaiting.delete(t)
  }
- if(m.sync){const dt=now-m.sync;if(dt>=0&&dt<(route===2?600:350)&&dt<best){best=dt;offset=m.time-m.sync-dt/2}}
+ if(m.sync){const dt=now-m.sync;if(dt>=0&&dt<(route>=2?600:350)&&dt<best){best=dt;offset=m.time-m.sync-dt/2}}
  if(m.ack){// An HTTPS receipt confirms server-side freshness; check the return leg separately.
- if(route===2 ? (!Number.isFinite(offset)||now+offset-m.received>350||!Number.isFinite(m.received)) : now-m.ack>350)return;host=m.host;last=now;rtt=now-m.ack}
+ if(route>=2 ? (!Number.isFinite(offset)||now+offset-m.received>350||!Number.isFinite(m.received)) : now-m.ack>350)return;host=m.host;last=now;rtt=now-m.ack}
  if(m.y!=null){
  applied=now;ground=m.ground
  if(m.done)action=''
@@ -234,7 +239,7 @@ window.onpageshow=e=>{if(e.persisted)resume()}
 document.onvisibilitychange=()=>document.hidden?sleep():resume()
 window.addEventListener('online',resume)
 window.addEventListener('offline',()=>{trace('browser-offline');reset();send()})
-setInterval(()=>{if(performance.now()-lastSend>=(route===2?95:route?38:16))send()},10)
+setInterval(()=>{if(performance.now()-lastSend>=(route>=2?95:route?38:16))send()},10)
 let tick=Date.now()
 setInterval(()=>{
  const now=Date.now(),online=now-last<600,video=now-frame<1100
@@ -244,7 +249,7 @@ setInterval(()=>{
  $('flight').textContent=action?'停止自动操作':ground?'起飞':'降落'
  $('msg').textContent=expired?'配对无效或已占用，请重新扫码':!online&&ping>=350?'公网延迟过高 · 已暂停控制':!online?'控制中断 · 等待电脑响应':!host||now-applied>650?'链路在线 · 等待飞行反馈':!video?'等待视频':''
  $('metrics').textContent='收包 RTT '+(online?rtt+'ms':'—')+' · 视频 '+(video?delay+'ms '+(fps||'—')+' FPS':'—')
- $('net').textContent=(route===2?'HTTPS 中继 ':route?'备用 WS ':'WS ')+(['连接中','已连接','关闭中','断开'][socket?.readyState??3])+' · 心跳 '+(heartbeat?new Date(heartbeat).toLocaleTimeString():'—')+' · '+(ping==null?'—':ping+'ms')+' · 重试 '+retries+' · WebRTC 未使用'
+ $('net').textContent=(route===3?'HTTPS 直连 ':route>=2?'HTTPS 中继 ':route?'备用 WS ':'WS ')+(['连接中','已连接','关闭中','断开'][socket?.readyState??3])+' · 心跳 '+(heartbeat?new Date(heartbeat).toLocaleTimeString():'—')+' · '+(ping==null?'—':ping+'ms')+' · 重试 '+retries+' · WebRTC 未使用'
  if(socket&&now-Math.max(heartbeat,started,last)>12000){reason='heartbeat-timeout';timeouts++;trace("heartbeat-timeout");route=(route+1)%gateways.length;retry()}
 },150)
 open()
