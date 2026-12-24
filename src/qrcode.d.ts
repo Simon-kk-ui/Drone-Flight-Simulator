@@ -1,0 +1,1 @@
+declare module 'qrcode' { const qr:{toDataURL(text:string,opts:{width:number}):Promise<string>}; export default qr }

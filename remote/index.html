@@ -1,0 +1,251 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"><title>南航 · 飞行遥控</title>
+<style>
+*{box-sizing:border-box;touch-action:none;user-select:none;-webkit-user-select:none}
+body{margin:0;background:#08131d;color:white;font:600 clamp(11px,3.2vh,16px) system-ui;overflow:hidden;overscroll-behavior:none}
+canvas{position:fixed;width:100%;height:100%;object-fit:contain}
+main{position:fixed;inset:max(6px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));background:linear-gradient(#0008,transparent 23%,transparent 65%,#0007)}
+header,footer,section{display:flex;align-items:center;gap:1vw;padding:5px}
+button,b{background:#101d2ddb;border:1px solid #ffffff45;color:white;padding:8px 10px;border-radius:10px;font:inherit;min-height:36px}
+button:active,#view,#flight{background:#7af5d1;color:#092332}
+#status{color:#81ffdf;margin-right:auto}
+footer,section{position:absolute;bottom:0;justify-content:center;width:100%;text-shadow:0 1px 4px black}
+section{bottom:13%;pointer-events:none}section button{pointer-events:auto}
+.pad{position:absolute;bottom:9%;width:min(42vh,24vw);aspect-ratio:1;border-radius:100%;border:1px solid #fff9;background:linear-gradient(#fff5,#fff5) center/1px 86% no-repeat,linear-gradient(#fff5,#fff5) center/86% 1px no-repeat,#0f192d66;display:grid;place-items:center}
+#left{left:4%}#right{right:4%}
+i{width:32%;aspect-ratio:1;border-radius:50%;background:#ddebeee6;border:3px solid white;box-shadow:0 3px 15px #0006}
+aside{position:absolute;right:29%;top:21%;display:grid;justify-items:center;gap:4px;text-shadow:0 1px 2px black}
+input{pointer-events:none;writing-mode:vertical-lr;direction:rtl;display:block;height:33vh;width:36px;accent-color:#74efd3;margin:0}
+#msg{position:absolute;top:26%;left:50%;transform:translateX(-50%);text-align:center;pointer-events:none}
+#msg:empty{display:none}
+@media(orientation:portrait){main:after{content:'请横屏使用双摇杆';position:absolute;inset:0;background:#061525;display:grid;place-items:center}}
+@media(max-width:700px){button,b{padding:5px}aside{right:27%}header{gap:3px}}
+#track{padding:6px 3px}#angle{pointer-events:none}#center{margin-top:5px}</style>
+<canvas width="960" height="540"></canvas>
+<main><div id="net" style="position:absolute;left:1%;top:16%;font-size:11px;background:#08131dcc;padding:3px;pointer-events:none"></div><header><span id="status">正在连接</span><span id="metrics">RTT — · 视频 —</span><button id="retry">重连</button><button id="view">第三人称 ▾</button><button id="full">全屏</button></header>
+<footer id="data">等待飞行数据</footer>
+<section><button id="near">距离 −</button><button id="flight">起飞</button><button id="far">距离 +</button></section>
+<div id="left" class="pad"><i></i></div><div id="right" class="pad"><i></i></div>
+<aside><span id="angle">云台 —</span><div id="track"><input type="range" min="-90" max="30" step="0.1" value="0"></div><button id="center">回中</button></aside><b id="msg">同步中</b></main>
+<script>
+const $=id=>document.getElementById(id),ctx=document.querySelector('canvas').getContext('2d'),slider=document.querySelector('input')
+const parts=location.hash.slice(1).split('.'),room=parts.length===2?parts[0]:''
+const originWS=(location.protocol==='https:'?'wss://':'ws://')+location.host
+const relay=location.origin==='__PAIR_SITE__'?'__PAIR_RELAY__':originWS
+const gateways=[relay]
+if(room&&relay!==originWS)gateways.push('wss://nuaa-flight-link.pages.dev')
+const pagesSite=location.hostname==='simon-kk-ui.github.io'
+if((pagesSite||location.hostname==='nanhang-zai-ai-wo-yi-ci.netlify.app')&&/^[a-f0-9]{32}$/.test(room))gateways.push('https')
+function httpsControl(){
+ const abort=new AbortController()
+ let pending=0,reading=false,videoAt=0,ack=0
+ const post=async m=>{
+   const r=await fetch((pagesSite?relay.replace('wss:','https:')+'/link/':'/flight-link/')+room,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...m,id,token,key}),signal:abort.signal,cache:'no-store',redirect:'error'})
+   if(!r.ok)throw Error('HTTP '+r.status)
+   return r
+ }
+ const s={readyState:1,get bufferedAmount(){return pending>=5?1000:0},
+ close(){this.readyState=3;abort.abort()},
+ async send(raw){
+   const m=JSON.parse(raw)
+   if(!key&&!m.token)return
+   pending++
+   try{
+     const result=await (await post(m.token?{join:true}:m)).json()
+     if(socket!==s)return
+     if(result.code)return s.onclose({code:result.code})
+     for(const msg of result.messages){
+       if(msg.ack&&msg.ack<=ack)continue
+       if(msg.ack)ack=msg.ack
+       s.onmessage({data:JSON.stringify(msg)})
+       if(msg.key)pulse()
+     }
+     if(!reading&&key&&Date.now()-videoAt>250){
+       reading=true;videoAt=Date.now()
+       post({video:true}).then(async r=>{if(r.status===200&&socket===s)await s.onmessage({data:await r.arrayBuffer()})}).catch(()=>{}).finally(()=>reading=false)
+     }
+   }catch(e){if(socket===s){trace('https-error',e.message);s.onclose({code:1006})}}
+   finally{pending--}
+ }}
+ queueMicrotask(()=>s.onopen())
+ return s
+}
+let route=0,handshake,videoRoute=0
+function endpoint(index){return room?gateways[index]+'/ws/'+room:originWS}
+const token=parts.at(-1),pilotKey='pilot:'+token
+const id=sessionStorage[pilotKey] ||= Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
+let socket,timer,axes=[0,0,0,0],target=[...axes],seq=0,offset,best=Infinity,last=0,frame=0,frames=0,fps,delay,rtt,fp=false,dist=1.59,action='',ground=true,busy=false,expired=false
+const pads=['left','right'].map((name,n)=>{
+ const p=$(name),k=p.firstElementChild,j=2*n
+ let owner,rect
+ function move(e){
+ if(owner!==e.pointerId)return
+ const r=rect,x=(e.clientX-r.left-r.width/2)/(.34*r.width),y=(e.clientY-r.top-r.height/2)/(.34*r.width),m=Math.max(1,Math.hypot(x,y))
+ const radius=Math.min(1,Math.hypot(x,y)),a=Math.max(0,(radius-.055)/.945)
+ const gain=radius?(.68*a+.32*a*a)/radius:0
+ target[j]=gain*x/m;target[j+1]=gain*y/m
+ if(!n&&Math.abs(y)>.1)action=''
+ // Coalesce both touch contacts into a single latest snapshot per turn.
+ if(!queued&&performance.now()-lastSend>=(route===2?65:route?32:15)){
+   queued=true
+   setTimeout(()=>{queued=false;if(performance.now()-lastSend>=(route===2?65:route?32:15))send()},0)
+ }
+ k.style.transform='translate('+x/m*r.width*.34+'px,'+y/m*r.width*.34+'px)'
+ }
+ function clear(){owner=undefined;axes[j]=axes[j+1]=target[j]=target[j+1]=0;k.style.transition='transform .12s';k.style.transform='none'}
+ p.onpointerdown=e=>{if(owner!=null||Date.now()-last>600||!host)return;rect=p.getBoundingClientRect();owner=e.pointerId;p.setPointerCapture(owner);k.style.transition='';move(e)}
+ p.onpointermove=move;p.onpointerup=p.onlostpointercapture=p.onpointercancel=e=>{if(owner===e.pointerId){clear();send()}}
+ return clear
+})
+function reset(){pads.forEach(f=>f());action=''}
+let heartbeat=0,ping=null,retries=0,attempt=0,started=0,paused=false,lastSend=0,queued=false
+let sid='-',timeouts=0,previous='',valid=false
+function trace(event,reason=''){
+ const next=[socket?.readyState??3,valid,retries,paused,expired].join('/')
+ const record={time:new Date().toISOString(),sid,event,reason,previous,next,timeouts}
+ previous=next
+ console.info('[remote]',record)
+ try{const key='remote.events',rows=JSON.parse(sessionStorage.getItem(key)||'[]');sessionStorage.setItem(key,JSON.stringify([...rows.slice(-399),record]))}catch{}
+}
+let stream,streamTimer,key,applied=0,host=false,reason='restart'
+function closeVideo(){
+ clearTimeout(streamTimer);const v=stream;stream=null;v?.close()
+}
+function video(s){
+ if(socket!==s||s.readyState!==1||!key||paused)return
+ closeVideo()
+ const v=stream=new WebSocket(endpoint(videoRoute)+'/video')
+ const limit=setTimeout(()=>{if(v===stream&&v.readyState===0)v.close()},4500)
+ v.binaryType='arraybuffer'
+ v.onopen=()=>{clearTimeout(limit);if(v===stream)v.send(key)}
+ v.onmessage=e=>{if(v===stream&&socket===s&&typeof e.data!=='string')s.onmessage(e)}
+ v.onclose=()=>{clearTimeout(limit);if(v===stream){videoRoute=(videoRoute+1)%Math.min(2,gateways.length);stream=null;streamTimer=setTimeout(()=>video(s),1200)}}
+}
+function drop(){
+ clearTimeout(handshake)
+ closeVideo();key=null;applied=0;host=false
+ ping=null;valid=false
+ clearTimeout(timer);reset();last=heartbeat=0
+ const old=socket;socket=null;if(old?.readyState===1)old.close(4000,reason);else old?.close();reason='restart';trace('drop')
+}
+function retry(){trace("retry",attempt)
+ drop()
+ if(paused||expired||document.hidden)return
+ timer=setTimeout(()=>{retries++;open()},Math.min(10000,600*2**Math.min(5,attempt++))+Math.random()*250)
+}
+function pulse(){
+ if(socket?.readyState===1&&socket.bufferedAmount<2000){trace("heartbeat-tx");socket.send(JSON.stringify({seq:++seq,t:Date.now(),beat:true,retry:retries,rtt:ping}))}
+}
+setInterval(pulse,2000)
+let lastProbe=0,bad=0,interval=30
+const awaiting=new Map()
+function send(){
+ if(socket?.readyState!==1||document.hidden)return
+ if(socket.bufferedAmount>380)return
+ if(room&&route!==2){
+   const now=performance.now()
+   if(!key)return
+   if(offset===undefined){if(now-lastProbe<300)return;lastProbe=now}
+   else if(now-lastSend<interval||awaiting.size>=9)return
+   awaiting.set(Date.now(),now)
+ }
+ lastSend=performance.now();axes=target.slice()
+ const t=Date.now()
+ socket.send(JSON.stringify({seq:++seq,t,sync:offset===undefined,at:t+offset,axes,action,fp,dist,pitch:slider.value*Math.PI/180}))
+}
+function open(){
+ if(paused||document.hidden)return
+ drop();awaiting.clear();bad=0;lastProbe=0;interval=30;started=Date.now();best=Infinity;offset=undefined;last=frame=0;expired=false
+
+ videoRoute=route
+ const s=socket=route===2?httpsControl():new WebSocket(endpoint(route)+'/control')
+ function failover(){route=(route+1)%gateways.length;retry()}
+ if(gateways.length>1)handshake=setTimeout(()=>{if(socket===s&&!key){trace('gateway-timeout',route);failover()}},4500)
+ trace('connecting');s.onerror=()=>trace('ws-error');s.binaryType='arraybuffer'
+ s.onopen=()=>{if(socket!==s)return;trace("ws-open");s.send(JSON.stringify({id,token}));pulse()}
+ s.onclose=e=>{if(s!==socket){trace('old-close',e.code);return}expired=e.code===4003||e.code===4011;trace(expired?'pair-rejected':'ws-close',e.code);if(expired)retry();else failover()}
+ s.onmessage=async e=>{
+ if(s!==socket)return
+ if(typeof e.data!=='string'){
+ if(room&&stream?.readyState===1)stream.send('ok');if(busy)return
+ busy=true
+ try{
+ const t=new DataView(e.data).getFloat64(0),img=await createImageBitmap(new Blob([e.data.slice(8)],{type:'image/jpeg'}))
+ await new Promise(requestAnimationFrame)
+ if(s===socket){ctx.drawImage(img,0,0,ctx.canvas.width,ctx.canvas.height);frames++;frame=Date.now();delay=Math.round(frame+offset-t)}
+ img.close()
+ }finally{busy=false}
+ return
+ }
+ const m=JSON.parse(e.data),now=Date.now()
+ if(m.reset){if(m.key){clearTimeout(handshake);key=m.key;if(route!==2)video(s)}sid=m.sid||sid;trace("reset-neutral");reset();send();return}
+ if(m.pong&&room){
+   const elapsed=now-m.pong
+   trace('route-rtt',{route,elapsed,peak:m.peak,drops:m.drops,edge:m.colo,host:m.hostEdge})
+   if(route!==2){
+     interval=elapsed>260?48:elapsed>170?34:25
+     bad=elapsed>=350&&now-last>600?bad+1:0
+     if((elapsed>1200&&bad)||bad>=2||(awaiting.size>=9&&now-last>2000&&now-started>2500)){
+       trace('unusable-route',route);failover();return
+     }
+   }
+ }
+ if(m.pong){heartbeat=now;ping=now-m.pong;trace("heartbeat-rx",ping);attempt=0;if(ping>=0&&ping<(route===2?600:350)&&(ping<best||offset===undefined||Math.abs(m.time-(now+m.pong)/2-offset)>180)){best=ping;offset=m.time-(now+m.pong)/2};return}
+ if(m.ack||m.sync){
+   const stamp=m.ack||m.sync
+   for(const t of awaiting.keys())if(t<=stamp)awaiting.delete(t)
+ }
+ if(m.sync){const dt=now-m.sync;if(dt>=0&&dt<(route===2?600:350)&&dt<best){best=dt;offset=m.time-m.sync-dt/2}}
+ if(m.ack){// An HTTPS receipt confirms server-side freshness; check the return leg separately.
+ if(route===2 ? (!Number.isFinite(offset)||now+offset-m.received>350||!Number.isFinite(m.received)) : now-m.ack>350)return;host=m.host;last=now;rtt=now-m.ack}
+ if(m.y!=null){
+ applied=now;ground=m.ground
+ if(m.done)action=''
+ $('angle').textContent='云台 '+Number((m.pitch*180/Math.PI).toFixed(1)).toFixed(1)+'°'
+ $('data').textContent='高度 '+m.y.toFixed(1)+' m　  速度 '+m.speed.toFixed(1)+' m/s　  '+(fp?'FPV':'跟随 '+dist.toFixed(1)+' m')
+ }
+ }
+}
+$('view').onclick=()=>{fp=!fp;send();$('view').textContent=fp?'第一人称 ▾':'第三人称 ▾';$('near').hidden=$('far').hidden=fp}
+$('flight').onclick=()=>{if(Date.now()-last<600&&Date.now()-applied<650)action=action?'':ground?'up':'down';send()}
+$('near').onclick=()=>dist=Math.max(1.1,dist-.4)
+$('far').onclick=()=>dist=Math.min(5,dist+.4)
+$('center').onclick=()=>{slider.value=0;send()}
+slider.oninput=()=>{if(performance.now()-lastSend>12)send()}
+// Use client coordinates so Safari and Chromium share the same vertical axis.
+const track=$('track')
+let pointer
+function setPitch(e){
+ const rect=slider.getBoundingClientRect()
+ const fraction=(e.clientY-rect.top)/rect.height;slider.value=fraction<.05?30:fraction>.95?-90:30-120*fraction
+ slider.oninput()
+}
+track.onpointerdown=e=>{if(pointer!=null)return;e.preventDefault();pointer=e.pointerId;track.setPointerCapture(pointer);setPitch(e)}
+track.onpointermove=e=>{if(e.pointerId===pointer)setPitch(e)}
+track.onpointerup=track.onpointercancel=track.onlostpointercapture=e=>{if(e.pointerId===pointer){pointer=undefined;send()}}
+$('retry').onclick=open
+if(!document.fullscreenEnabled)$('full').hidden=true
+$('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen()
+window.addEventListener('orientationchange',reset)
+window.onblur=()=>{reset();send()}
+function sleep(){reason='hidden';paused=true;trace("background");drop()}
+function resume(){if(document.hidden||expired)return;paused=false;if(!socket){retries++;open()}}
+window.onpagehide=sleep
+window.onpageshow=e=>{if(e.persisted)resume()}
+document.onvisibilitychange=()=>document.hidden?sleep():resume()
+window.addEventListener('online',resume)
+window.addEventListener('offline',()=>{trace('browser-offline');reset();send()})
+setInterval(()=>{if(performance.now()-lastSend>=(route===2?95:route?38:16))send()},10)
+let tick=Date.now()
+setInterval(()=>{
+ const now=Date.now(),online=now-last<600,video=now-frame<1100
+ if(now-tick>=1000){fps=Math.round(frames*1000/(now-tick));tick=now;frames=0}
+ if(valid!==online){valid=online;trace('control',valid?'ack':'ack-timeout')}if(!online||!host){reset();$('angle').textContent='云台 —'}
+ $('status').textContent=online?(host&&now-applied<650?'● 已连接':'链路在线 · 控制暂停'):heartbeat&&now-heartbeat<6500?'控制暂停':expired?'配对失效':socket?'同步中':'重连中'
+ $('flight').textContent=action?'停止自动操作':ground?'起飞':'降落'
+ $('msg').textContent=expired?'配对无效或已占用，请重新扫码':!online&&ping>=350?'公网延迟过高 · 已暂停控制':!online?'控制中断 · 等待电脑响应':!host||now-applied>650?'链路在线 · 等待飞行反馈':!video?'等待视频':''
+ $('metrics').textContent='收包 RTT '+(online?rtt+'ms':'—')+' · 视频 '+(video?delay+'ms '+(fps||'—')+' FPS':'—')
+ $('net').textContent=(route===2?'HTTPS 中继 ':route?'备用 WS ':'WS ')+(['连接中','已连接','关闭中','断开'][socket?.readyState??3])+' · 心跳 '+(heartbeat?new Date(heartbeat).toLocaleTimeString():'—')+' · '+(ping==null?'—':ping+'ms')+' · 重试 '+retries+' · WebRTC 未使用'
+ if(socket&&now-Math.max(heartbeat,started,last)>12000){reason='heartbeat-timeout';timeouts++;trace("heartbeat-timeout");route=(route+1)%gateways.length;retry()}
+},150)
+open()
+</script></html>

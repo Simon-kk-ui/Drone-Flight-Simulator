@@ -86,8 +86,8 @@ export function createAtmosphere(scene: THREE.Scene, sun: THREE.DirectionalLight
       sky.copy(daySky).lerp(nightSky, night); scene.background = sky;
       skyMaterial.uniforms.night.value = night; skyMaterial.uniforms.time.value = time; skyDome.position.copy(camera.position);
       if (scene.fog instanceof THREE.Fog) { scene.fog.color.copy(sky); scene.fog.near = 1900; scene.fog.far = 10500; }
-      sun.intensity = THREE.MathUtils.lerp(3.4, .24, night); sun.color.set(night > .5 ? 0x95b5f5 : 0xffd09a);
-      ambient.intensity = THREE.MathUtils.lerp(1.6, .5, night);
+      sun.intensity = THREE.MathUtils.lerp(3.05, .24, night); sun.color.set(night > .5 ? 0x95b5f5 : 0xffebcf);
+      ambient.intensity = THREE.MathUtils.lerp(1.85, .5, night);
       stars.position.copy(camera.position); (stars.material as THREE.PointsMaterial).opacity = night;
       return { night, sky };
     },

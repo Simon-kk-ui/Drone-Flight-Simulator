@@ -3,7 +3,31 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "vite --host 127.0.0.1", "build": "tsc --noEmit && vite build", "check:world": "node --experimental-strip-types scripts/check-world.mjs", "check:controls": "node scripts/check-controls.mjs", "check:browser": "node scripts/browser-check.mjs", "preview": "vite preview --host 127.0.0.1" },
-  "dependencies": { "three": "^0.180.0" },
-  "devDependencies": { "@types/three": "^0.180.0", "typescript": "~5.9.3", "vite": "^7.1.9" }
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "check:world": "node --experimental-strip-types scripts/check-world.mjs",
+    "check:controls": "node scripts/check-controls.mjs",
+    "check:browser": "node scripts/browser-check.mjs",
+    "preview": "vite preview --host 127.0.0.1",
+    "remote": "npm run build -- --outDir dist-remote && node scripts/remote.mjs",
+    "remote:serve": "node scripts/remote.mjs",
+    "build:online": "tsc --noEmit && vite build --mode online --outDir dist-online && node scripts/pack-online.mjs",
+    "preview:online": "wrangler dev --local --port 8787",
+    "deploy:online": "npm run build:online && wrangler deploy"
+  },
+  "dependencies": {
+    "meshoptimizer": "0.22.0",
+    "qrcode": "^1.5.4",
+    "three": "^0.180.0",
+    "three-mesh-bvh": "^0.9.2",
+    "ws": "^8.23.4"
+  },
+  "devDependencies": {
+    "@types/three": "^0.180.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "~5.9.3",
+    "vite": "^7.1.9",
+    "wrangler": "^4.54.0"
+  }
 }
