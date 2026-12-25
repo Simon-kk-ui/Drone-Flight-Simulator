@@ -1,5 +1,6 @@
 // Relay protocol lives outside the WebGL event loop.
 export {}
+let upload:WebSocket|undefined,ready=false,owner="",hostUrl=""
 let ws:WebSocket,offset=0,best=Infinity,epoch=0,last=0,waiting=false,latest:any,seen=0
 const emit=(data:unknown)=>self.postMessage(data)
 function flush(){
@@ -14,7 +15,7 @@ self.onmessage=({data})=>{
  const values=box?new Float64Array(box.buffer,8):null
  let generation=0
  function invalidate(){if(box){Atomics.add(box,1,1);generation++}}
- const url=data.url
+ const url=data.url;hostUrl=url
  ws=new WebSocket(url)
  const handshake=data.netlify?setTimeout(()=>{
    if(ws.readyState===0){ws.close();emit({event:'close',code:1006})}
@@ -28,8 +29,15 @@ self.onmessage=({data})=>{
  if(m.clock){
  const rtt=now-m.echo
  if(now-epoch>30000){epoch=now;best=Infinity}
+ emit({data:{pcPing:rtt}})
  if(rtt>=0&&rtt<best){offset=m.clock-(m.echo+now)/2;best=rtt;emit({data:{clockOffset:offset}})}
  return
+ }
+ if(m.window&&owner&&!upload){
+   const v=upload=new WebSocket(hostUrl.replace(/host$/,'upload'))
+   v.onopen=()=>v.send(owner)
+   v.onmessage=e=>{if(upload===v&&JSON.parse(e.data).ready)ready=true}
+   v.onclose=()=>{if(upload===v){ready=false;upload=undefined}}
  }
  if(m.state){invalidate();m.epoch=generation;last=0;latest=null}
  if(m.beat)m.beat-=offset
@@ -45,7 +53,7 @@ self.onmessage=({data})=>{
  Atomics.add(box,0,1)
  return
  }
- last=now;latest=m;flush();return
+ m.arrival=now;last=now;latest=m;flush();return
  }
  emit({data:m})
  }
@@ -59,7 +67,13 @@ self.onmessage=({data})=>{
  }
  if(data.consumed){waiting=false;flush();return}
  if(ws.readyState===1){
- if(!(data.out instanceof Blob)||ws.bufferedAmount<48000)ws.send(data.out)
+ if(typeof data.out==='string'&&hostUrl.endsWith('/host')&&hostUrl.includes('/ws/')&&!owner){
+   const hello=JSON.parse(data.out)
+   if(hello.op==='hello')owner=hello.owner
+ }
+ const transport=data.out instanceof Blob&&ready&&upload?.readyState===1?upload:ws
+ if(!(data.out instanceof Blob)||transport.bufferedAmount<48000)transport.send(data.out)
+ else emit({data:{credit:true}})
  if(data.out instanceof Blob)emit({event:'sent'})
  }
 }

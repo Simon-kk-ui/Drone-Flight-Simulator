@@ -7,7 +7,7 @@ export function connect(on:(live:boolean)=>void){
  let requested=false,alternate=false
  const random=()=>crypto.randomUUID().replaceAll('-','')
  const room=online?random():'',owner=online?random():''
- let offset=0,credits=0
+ let pcPing=0,toPC=0,execution=0,arrival=0,offset=0,credits=0
  const remote={live:false,axes:[0,0,0,0],pitch:0,fp:false,dist:1.59,suspend:stop,step,report,video,warm}
  const box=document.createElement('div')
  box.style.cssText='position:fixed;z-index:9999;top:11%;left:12px;background:#102233ee;color:white;padding:9px;border-radius:12px;text-align:center;font:14px sans-serif;pointer-events:auto'
@@ -28,7 +28,7 @@ export function connect(on:(live:boolean)=>void){
  const age=beat?Math.floor((Date.now()-beat)/1000):0
  if(beat&&age>=7&&!late&&mobile==='在线'){late=true;logFlight('heartbeat-late',sid+' '+(++timeouts))}
  const fresh=mobile==='在线'&&age<7&&s.readyState===1
- diag.innerText=(alternate?'备用 WS ':'本机 WS ')+status+' · 手机 '+(s.readyState!==1?'未知':mobile)+' · WebRTC 未使用\n控制 '+(remote.live?'有效':'未激活')+' · 重试 '+retries+' · '+sid+'\n最后心跳 '+(beat?new Date(beat).toLocaleTimeString()+' ('+age+'秒前)':'—')+' · RTT '+(fresh&&lag!=null?lag+'ms':'—')+(ip?'\n地址变更 '+ip:'')
+ diag.innerText=(alternate?'备用 WS ':'本机 WS ')+status+' · 手机 '+(s.readyState!==1?'未知':mobile)+(directLive()?' · WebRTC 直连':' · 中继')+'\n控制 '+(remote.live?'有效':'未激活')+' · 重试 '+retries+' · '+sid+'\n最后心跳 '+(beat?new Date(beat).toLocaleTimeString()+' ('+age+'秒前)':'—')+' · RTT '+(fresh&&lag!=null?lag+'ms':'—')+(online?'\n'+new URL(alternate?'wss://nuaa-flight-link.pages.dev':relay).hostname+' · '+room.slice(0,6)+' · 电脑 RTT '+(pcPing||'—')+'ms':'')+(ip?'\n地址变更 '+ip:'')
  },1000)
  function stop(){
  neutral=true
@@ -73,12 +73,37 @@ export function connect(on:(live:boolean)=>void){
  s.onerror=()=>logFlight("host-ws-error")
  s.onopen=()=>{logFlight("host-ws-open");attempt=0;button.disabled=false;if(online)s.send(JSON.stringify({op:"hello",owner,t:Date.now()}));else if(secret)s.send(JSON.stringify({op:'resume',secret}));else info.textContent='等待配对'}
  button.onclick=()=>{requested=false;s.send(JSON.stringify({op:paired?'stop':'pair'}))}
- s.onclose=e=>{if(netlify)alternate=!alternate;logFlight("host-ws-close",String(e.code));stop();button.disabled=true;info.textContent='服务断开 · 重试中';setTimeout(open,Math.min(10000,700*2**attempt++))}
+ s.onclose=e=>{closePeer();if(netlify)alternate=!alternate;logFlight("host-ws-close",String(e.code));stop();button.disabled=true;info.textContent='服务断开 · 重试中';setTimeout(open,Math.min(10000,700*2**attempt++))}
  function reset(){secret=ip="";beat=retries=0;lag=null;paired=false;button.textContent='手机遥控 · 生成二维码';info.replaceChildren()}
+ let peer:RTCPeerConnection|undefined,dc:RTCDataChannel|undefined
+ let directAt=0
+ function directLive(){return dc?.readyState==='open'&&performance.now()-directAt<350&&directAt>0}
+ function closePeer(){directAt=0;dc=undefined;peer?.close();peer=undefined}
+ async function offer(){
+   if(!('RTCPeerConnection' in window))return
+   const pc=peer=new RTCPeerConnection({iceServers:[]})
+   const channel=dc=pc.createDataChannel('flight',{ordered:false,maxRetransmits:0})
+   channel.onmessage=e=>{
+     if(channel!==dc||!paired||mobile!=='在线'||s.readyState!==1||typeof e.data!=='string'||e.data.length>1024)return
+     let v;try{v=JSON.parse(e.data)}catch{return}
+     if(!v||!Number.isFinite(v.t))return
+     if(v.ping){channel.send(JSON.stringify({echo:v.t,time:Date.now()}));return}
+     if(!Number.isSafeInteger(v.seq)||v.seq<=seq||!Number.isFinite(v.at)||Math.abs(Date.now()-v.at)>=350||!Array.isArray(v.axes)||v.axes.length!==4||!v.axes.every(Number.isFinite)||!Number.isFinite(v.pitch)||!Number.isFinite(v.dist))return
+     receive({directSample:true,seq:v.seq,at:v.at,axes:v.axes,action:['up','down'].includes(v.action)?v.action:'',pitch:v.pitch,dist:v.dist,fp:v.fp===true})
+     if(seq===v.seq)channel.send(JSON.stringify({accepted:v.t}))
+   }
+   const signal=(rtc:any)=>{if(pc===peer&&s.readyState===1)s.send(JSON.stringify({rtc}))}
+   pc.onicecandidate=e=>{if(e.candidate)signal({ice:e.candidate})}
+   await pc.setLocalDescription(await pc.createOffer());signal({desc:pc.localDescription})
+ }
  function receive(m:any){
+ if(m.rtc){const pc=peer;if(pc)(m.rtc.desc?pc.setRemoteDescription(m.rtc.desc):pc.addIceCandidate(m.rtc.ice)).catch(()=>{});return}
+ if(m.state){closePeer();if(m.direct&&location.hostname==='simon-kk-ui.github.io')offer().catch(closePeer)}
+
  if(m.epoch!==undefined)epoch=m.epoch
+ if(m.pcPing!==undefined){pcPing=m.pcPing;return}
  if(m.clockOffset!==undefined){offset=m.clockOffset;return}
- if(m.gap){stop();info.textContent='控制包中断 · 等待回中';return}
+ if(m.gap){if(directLive())return;stop();info.textContent='控制包中断 · 等待回中';return}
  if(m.window){credits=m.window;return}
  if(m.credit){credits=Math.min(3,credits+1);return}
  if(m.address){ip=m.address;return}
@@ -112,7 +137,7 @@ export function connect(on:(live:boolean)=>void){
  if(m.action||m.axes.some((x:number)=>x!==0)){s.send(JSON.stringify({reset:true}));return}
  neutral=false
  }
- seq=m.seq;last=performance.now()-Math.max(0,Date.now()-(m.arrival??Date.now()))
+ directAt=m.directSample?performance.now():0;arrival=m.arrival??Date.now();toPC=Math.round(arrival-m.at);seq=m.seq;last=performance.now()-Math.max(0,Date.now()-(m.arrival??Date.now()))
  if(!remote.live){on(true);remote.live=true}
  m.axes.forEach((x:number,i:number)=>demand[i]=T.MathUtils.clamp(x,-1,1))
  goal=T.MathUtils.clamp(m.pitch,-Math.PI/2,Math.PI/6)
@@ -133,6 +158,7 @@ export function connect(on:(live:boolean)=>void){
  sample()
  if(!remote.live)return
  if(performance.now()-last>360||document.hidden){logFlight('control-timeout',String(Math.round(performance.now()-last)));stop();info.textContent='控制数据过期 · 悬停中，点击画面接管';return}
+ if(arrival){execution=Date.now()-arrival;arrival=0}
  remote.pitch=goal // CameraPitch already damps the physical joint
  for(let i=0;i<4;i++){
  // The physics integrator already damps velocity. Stop feeding stale demand on release.
@@ -144,11 +170,14 @@ export function connect(on:(live:boolean)=>void){
  if(action==='down')remote.axes[1]=ground?0:.14
  }
  function report(lens:T.Object3D,y:number,speed:number,ground:boolean){
- if(!remote.live||performance.now()-stamp<(alternate?75:40))return
+ if(!remote.live||performance.now()-stamp<(online?75:40))return
  lens.getWorldDirection(optical)
  const pitch=Math.atan2(-optical.y,Math.hypot(optical.x,optical.z))
  if(s.readyState===1){
- stamp=performance.now();s.send(JSON.stringify({y,speed,ground,pitch,fp:remote.fp,done:action==='up'?y-origin>=1.5:action==='down'&&ground}))
+ stamp=performance.now()
+ const direct=directLive()&&dc&&dc.bufferedAmount<2048
+ const transport=direct?dc!:s
+ transport.send(JSON.stringify({directReport:!!direct,sentAt:Date.now()+(direct?0:offset),toPC,execution,pcPing,y,speed,ground,pitch,fp:remote.fp,done:action==='up'?y-origin>=1.5:action==='down'&&ground}))
  }
  }
  const cam=new T.PerspectiveCamera(62,16/9,.025,5000)
@@ -192,9 +221,9 @@ export function connect(on:(live:boolean)=>void){
  function video(renderer:T.WebGLRenderer,scene:T.Scene,drone:T.Object3D,lens:T.Object3D,pos:T.Vector3,forward:T.Vector3,update:(cam:T.PerspectiveCamera)=>void,limit:(ray:T.Ray,d:number)=>number,desktop:T.PerspectiveCamera){
  if((online&&credits<=busy)||!remote.live||busy>=1||performance.now()-prev<32||s.bufferedAmount>64000)return
  if(netlify&&!busy){
- const weak=alternate||(lag!=null&&lag>210)
+ const weak=alternate||pcPing>175||(lag!=null&&lag>175)
  if(weak&&width>480)resize=480
- if(!weak&&lag!=null&&lag<155&&width<768)resize=768
+ if(!weak&&pcPing<125&&lag!=null&&lag<125&&width<768)resize=768
  }
  if(resize){
  if(busy)return

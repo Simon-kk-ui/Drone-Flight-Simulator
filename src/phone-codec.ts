@@ -15,7 +15,7 @@ self.onmessage=async ({data:{t,pixels,bitmap,width,height}})=>{
  for(let i=0;i<height;i++)image.data.set(pixels.subarray(i*stride,(i+1)*stride),(height-1-i)*stride)
  ctx.putImageData(image,0,0)
  }
- jpg=await canvas.convertToBlob({type:'image/jpeg',quality:.83})
+ jpg=await canvas.convertToBlob({type:'image/jpeg',quality:width<=480?.68:.83})
  if(jpg.size>252000)jpg=await canvas.convertToBlob({type:'image/jpeg',quality:.57})
  }finally{
  bitmap?.close()

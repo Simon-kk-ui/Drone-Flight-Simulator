@@ -19,7 +19,7 @@ export default {
  if(poll&&env.SECOND_ORIGIN&&req.method==='POST'&&origin===env.SECOND_ORIGIN&&req.headers.get('content-type')==='application/json'&&Number(req.headers.get('content-length'))<=2048)
    return env.ROOMS.getByName('second:'+poll[1],{locationHint:'apac'}).fetch(req)
  if(!origin||![(env.PUBLIC_ORIGIN||u.origin),env.SECOND_ORIGIN,env.PAGES_ORIGIN].includes(origin)||req.headers.get('Upgrade')!=='websocket')return new Response('Forbidden',{status:403})
- const match=u.pathname.match(/^\/ws\/([a-f0-9]{32})\/(host|control|video)$/)
+ const match=u.pathname.match(/^\/ws\/([a-f0-9]{32})\/(host|control|video|upload)$/)
  if(!match)return new Response(null,{status:404})
  return env.ROOMS.getByName(pages?"pages:"+match[1]:origin===env.SECOND_ORIGIN?"second:"+match[1]:match[1],{locationHint:'apac'}).fetch(req)
  }
@@ -36,18 +36,23 @@ export class Room extends DurableObject{
  if(s.readyState===2)s.close(1000,'closed')
  console.log('close',role,this.sid,e.code);
  clearTimeout(timeout)
- if(this.host===s){this.host=null;this.pending=[];this.latest=null;send(this.phone,{reset:true});this.grace=setTimeout(()=>this.end(),90000)}
+ if(this.upload===s){this.upload=null;if(this.video){this.frames=0;send(this.host,{window:1})}}
+ if(this.host===s){this.upload?.close();this.upload=null;this.host=null;this.pending=[];this.latest=null;send(this.phone,{reset:true});this.grace=setTimeout(()=>this.end(),90000)}
  if(this.phone===s){this.phone=null;this.release();send(this.host,{state:'offline'})}
  if(this.video===s)this.video=null
  })
  s.addEventListener('message',({data})=>{
- if(s===this.host&&typeof data!=='string'){
+ if(role==='upload'&&this.upload!==s){
+   if(!this.host||!this.owner||data!==this.owner)return s.close(4003)
+   clearTimeout(timeout);this.upload?.close();this.upload=s;send(s,{ready:true});return
+ }
+ if((s===this.host||s===this.upload)&&typeof data!=='string'){
  if(data.byteLength<=262144&&this.video?.readyState===1&&this.frames<1){
  this.frames++;this.video.send(data)
  }
  return
  }
- if(typeof data!=='string'||data.length>2048)return s.close(4003)
+ if(typeof data!=='string'||data.length>8192)return s.close(4003)
  if(role==='video'){
  if(this.video===s){if(data==='ok'){this.frames=Math.max(0,this.frames-1);send(this.host,{credit:true})};return}
  if(!this.phone||data!==this.ticket)return s.close(4003)
@@ -68,6 +73,7 @@ export class Room extends DurableObject{
  return
  }
  if(s!==this.host)return s.close(4003)
+ if(m.rtc){if(!this.phone?.queue)send(this.phone,{rtc:m.rtc});return}
  if(m.op==='pair'||m.op==='stop'){
  this.end()
  if(m.op==='pair'){
@@ -92,12 +98,13 @@ export class Room extends DurableObject{
  if(m.token!==this.token||!/^([a-f0-9]{32})$/.test(m.id)||this.pilot&&this.pilot!==m.id)return s.close(4003)
  clearTimeout(timeout)
  if(!this.pilot){this.pilot=m.id;clearTimeout(this.expiry);this.expiry=setTimeout(()=>this.end(),7200000)}
- this.release();this.phone?.close();this.phone=s;this.ticket=key();this.seq=-1;this.peak=this.drops=0;this.beatSeq=-1
- send(s,{sid:this.sid,reset:true,key:this.ticket});send(this.host,{state:'online'});return
+ this.release();this.phone?.close();this.phone=s;this.ticket=key();this.seq=-1;this.peak=this.drops=this.stale=this.replaced=0;this.beatSeq=-1
+ send(s,{sid:this.sid,reset:true,key:this.ticket});send(this.host,{state:'online',direct:!s.queue});return
  }
+ if(m.rtc){send(this.host,{rtc:m.rtc});return}
  if(m.beat&&Number.isSafeInteger(m.seq)&&m.seq>this.beatSeq&&Number.isFinite(m.t)){
  this.beatSeq=m.seq
- const diag={peak:this.peak,drops:this.drops,colo:s.edge||'https',hostEdge:this.host?.edge}
+ const diag={pending:this.pending.length,stale:this.stale,replaced:this.replaced,peak:this.peak,drops:this.drops,colo:s.edge||'https',hostEdge:this.host?.edge}
  send(s,{pong:m.t,time:Date.now(),...diag})
  send(this.host,{beat:Date.now(),rtt:Number(m.rtt)||null,retry:Number(m.retry)||0,...diag});return
  }
@@ -106,12 +113,12 @@ export class Room extends DurableObject{
  this.seq=m.seq
 
  if(m.sync)send(s,{sync:m.t,time:Date.now()})
- if(Number.isFinite(m.at)&&Math.abs(m.at-Date.now())>350){this.drops++;return}
+ if(Number.isFinite(m.at)&&Math.abs(m.at-Date.now())>350){this.stale++;this.drops++;return}
  if(!Number.isFinite(m.at)||!Array.isArray(m.axes)||m.axes.length!==4||!m.axes.every(Number.isFinite))return
  send(s,{ack:m.t,received:Date.now(),host:!!this.host})
  if(!this.host)return
- if(this.latest)this.drops++
- this.latest={seq:m.seq,at:m.at,generation:this.ticket,axes:m.axes,action:['up','down'].includes(m.action)?m.action:'',dist:Number(m.dist)||2,pitch:Number(m.pitch)||0,fp:m.fp===true}
+ if(this.latest){this.replaced++;this.drops++}
+ this.latest={queued:Date.now(),seq:m.seq,at:m.at,generation:this.ticket,axes:m.axes,action:['up','down'].includes(m.action)?m.action:'',dist:Number(m.dist)||2,pitch:Number(m.pitch)||0,fp:m.fp===true}
  this.flush()
  }
  async poll(req){
@@ -149,8 +156,8 @@ export class Room extends DurableObject{
  // Keep only the newest unsent sample while the window is full.
  if(!this.latest||!this.host||this.pending.length>=7)return
  const m=this.latest;this.latest=null
- if(Date.now()-m.at>=350){this.drops++;return}
- this.pending.push(m.seq);this.peak=Math.max(this.peak,this.pending.length);send(this.host,m)
+ if(Date.now()-m.at>=350){this.stale++;this.drops++;return}
+ m.queueMs=Date.now()-m.queued;this.pending.push(m.seq);this.peak=Math.max(this.peak,this.pending.length);send(this.host,m)
  }
  release(){this.pending=[];this.latest=this.ticket=null;this.video?.close();this.video=null}
  end(){clearTimeout(this.expiry);this.release();this.token=this.pilot=null;this.phone?.close(4003);this.phone=null;send(this.host,{state:'end'})}

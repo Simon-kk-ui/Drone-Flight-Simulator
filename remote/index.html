@@ -74,7 +74,8 @@ function httpsControl(){
 let route=0,handshake,videoRoute=0
 function endpoint(index){return room?gateways[index]+'/ws/'+room:originWS}
 const token=parts.at(-1),pilotKey='pilot:'+token
-const id=sessionStorage[pilotKey] ||= Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
+const newId=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('')
+const id=(()=>{try{return sessionStorage[pilotKey] ||= newId()}catch{return newId()}})()
 let socket,timer,axes=[0,0,0,0],target=[...axes],seq=0,offset,best=Infinity,last=0,frame=0,frames=0,fps,delay,rtt,fp=false,dist=1.59,action='',ground=true,busy=false,expired=false
 const pads=['left','right'].map((name,n)=>{
  const p=$(name),k=p.firstElementChild,j=2*n
@@ -122,7 +123,36 @@ function video(s){
  v.onmessage=e=>{if(v===stream&&socket===s&&typeof e.data!=='string')s.onmessage(e)}
  v.onclose=()=>{clearTimeout(limit);if(v===stream){videoRoute=(videoRoute+1)%Math.min(2,gateways.length);stream=null;streamTimer=setTimeout(()=>video(s),1200)}}
 }
+let peer,dc,directOffset,directRTT,directLast=0
+function stopDirect(){dc=null;peer?.close();peer=null;directOffset=undefined;directLast=0}
+async function signal(s,rtc){
+ if(!pagesSite||route>=2||!key||!window.RTCPeerConnection)return
+ if(rtc.ice){if(peer)await peer.addIceCandidate(rtc.ice);return}
+ stopDirect()
+ const pc=peer=new RTCPeerConnection({iceServers:[]})
+ const reply=rtc=>{if(peer===pc&&socket===s&&s.readyState===1)s.send(JSON.stringify({rtc}))}
+ pc.onicecandidate=e=>{if(e.candidate)reply({ice:e.candidate})}
+ pc.ondatachannel=e=>{
+  if(pc!==peer)return
+  const ch=dc=e.channel
+  const probe=()=>{if(dc===ch&&ch.readyState==='open')ch.send(JSON.stringify({ping:true,t:Date.now()}))}
+  ch.onopen=probe;probe()
+  ch.onmessage=e=>{
+   if(dc!==ch||socket!==s)return
+   const v=JSON.parse(e.data),now=Date.now()
+   if(v.echo&&now-v.echo<150){
+     if(directOffset===undefined)directLast=now
+     if(directOffset===undefined||now-v.echo<=directRTT){directOffset=v.time-(now+v.echo)/2;directRTT=now-v.echo}
+   }
+   if(v.directReport&&direct()&&Math.abs(now+directOffset-v.sentAt)<350){s.onmessage(e);return}
+   if(v.accepted>lastAck&&now-v.accepted<350){directLast=last=now;lastAck=v.accepted;host=true;rtt=now-v.accepted;awaiting.clear()}
+  }
+ }
+ await pc.setRemoteDescription(rtc.desc);await pc.setLocalDescription(await pc.createAnswer());reply({desc:pc.localDescription})
+}
+function direct(){return dc?.readyState==='open'&&directOffset!==undefined&&Date.now()-directLast<350}
 function drop(){
+ stopDirect()
  clearTimeout(handshake)
  closeVideo();key=null;applied=0;host=false
  ping=null;valid=false
@@ -135,28 +165,41 @@ function retry(){trace("retry",attempt)
  timer=setTimeout(()=>{retries++;open()},Math.min(10000,600*2**Math.min(5,attempt++))+Math.random()*250)
 }
 function pulse(){
+ if(direct()&&dc.bufferedAmount<512)dc.send(JSON.stringify({ping:true,t:Date.now()}))
  if(socket?.readyState===1&&socket.bufferedAmount<2000){trace("heartbeat-tx");socket.send(JSON.stringify({seq:++seq,t:Date.now(),beat:true,retry:retries,rtt:ping}))}
 }
 setInterval(pulse,2000)
 let lastProbe=0,bad=0,interval=30
 const awaiting=new Map()
+let prior="",lastAck=0,leg=0,execution=0,back=0,pcPing=0,edge="",outstanding=0
 function send(){
  if(socket?.readyState!==1||document.hidden)return
  if(socket.bufferedAmount>380)return
  if(room&&route<2){
    const now=performance.now()
    if(!key)return
-   if(offset===undefined){if(now-lastProbe<300)return;lastProbe=now}
-   else if(now-lastSend<interval||awaiting.size>=9)return
+   if(offset===undefined&&!direct()){if(now-lastProbe<300)return;lastProbe=now}
+   else {
+     for(const [k,v] of awaiting)if(now-v>=350)awaiting.delete(k)
+     const signature=[...target.map(x=>Math.round(x*500)),action,fp,dist,slider.value].join(',')
+     const changed=signature!==prior
+     const release=changed&&target.every(x=>x===0)
+     if(!release&&(now-lastSend<(changed?(direct()?25:interval):68)||awaiting.size>=7))return
+     prior=signature
+   }
    awaiting.set(Date.now(),now)
  }
  lastSend=performance.now();axes=target.slice()
  const t=Date.now()
+ if(direct()){
+   if(dc.bufferedAmount<512)dc.send(JSON.stringify({seq:++seq,t,at:t+directOffset,axes,action,fp,dist,pitch:slider.value*Math.PI/180}))
+   return
+ }
  socket.send(JSON.stringify({seq:++seq,t,sync:offset===undefined,at:t+offset,axes,action,fp,dist,pitch:slider.value*Math.PI/180}))
 }
 function open(){
  if(paused||document.hidden)return
- drop();awaiting.clear();bad=0;lastProbe=0;interval=30;started=Date.now();best=Infinity;offset=undefined;last=frame=0;expired=false
+ drop();awaiting.clear();prior="";lastAck=0;bad=0;lastProbe=0;interval=30;started=Date.now();best=Infinity;offset=undefined;last=frame=0;expired=false
 
  videoRoute=route
  const s=socket=route>=2?httpsControl():new WebSocket(endpoint(route)+'/control')
@@ -179,17 +222,18 @@ function open(){
  return
  }
  const m=JSON.parse(e.data),now=Date.now()
+ if(m.rtc){signal(s,m.rtc).catch(stopDirect);return}
  if(m.reset){if(m.key){clearTimeout(handshake);key=m.key;if(route<2)video(s)}sid=m.sid||sid;trace("reset-neutral");reset();send();return}
  if(m.pong&&room){
    const elapsed=now-m.pong
-   trace('route-rtt',{route,elapsed,peak:m.peak,drops:m.drops,edge:m.colo,host:m.hostEdge})
+   edge=m.colo||'';outstanding=m.pending||0;trace('route-rtt',{route,elapsed,peak:m.peak,drops:m.drops,edge:m.colo,host:m.hostEdge})
    if(pagesSite&&route>=2&&now-started>7000&&now-Math.max(last,started)>6000){
        trace('https-no-control',route);failover();return
    }
    if(route<2){
-     interval=elapsed>260?48:elapsed>170?34:25
+     interval=elapsed>260?55:elapsed>160?45:34
      bad=elapsed>=350&&now-last>600?bad+1:0
-     if((elapsed>1200&&bad)||bad>=2||(awaiting.size>=9&&now-last>2000&&now-started>2500)){
+     if(bad>=2||(awaiting.size>=9&&now-last>2000&&now-started>2500)){
        trace('unusable-route',route);failover();return
      }
    }
@@ -200,9 +244,16 @@ function open(){
    for(const t of awaiting.keys())if(t<=stamp)awaiting.delete(t)
  }
  if(m.sync){const dt=now-m.sync;if(dt>=0&&dt<(route>=2?600:350)&&dt<best){best=dt;offset=m.time-m.sync-dt/2}}
+ if(m.ack&&direct())return
  if(m.ack){// An HTTPS receipt confirms server-side freshness; check the return leg separately.
- if(route>=2 ? (!Number.isFinite(offset)||now+offset-m.received>350||!Number.isFinite(m.received)) : now-m.ack>350)return;host=m.host;last=now;rtt=now-m.ack}
+ if(room){
+ if(m.ack<=lastAck||!Number.isFinite(offset)||!Number.isFinite(m.received)||Math.abs(now+offset-m.received)>350)return
+ lastAck=m.ack
+ }else if(now-m.ack>350)return;host=m.host;last=now;rtt=now-m.ack}
  if(m.y!=null){
+ if(m.sentAt&&Number.isFinite(m.directReport?directOffset:offset)){
+   back=Math.round(now+(m.directReport?directOffset:offset)-m.sentAt);leg=m.toPC;execution=m.execution;pcPing=m.pcPing
+ }
  applied=now;ground=m.ground
  if(m.done)action=''
  $('angle').textContent='云台 '+Number((m.pitch*180/Math.PI).toFixed(1)).toFixed(1)+'°'
@@ -247,9 +298,9 @@ setInterval(()=>{
  if(valid!==online){valid=online;trace('control',valid?'ack':'ack-timeout')}if(!online||!host){reset();$('angle').textContent='云台 —'}
  $('status').textContent=online?(host&&now-applied<650?'● 已连接':'链路在线 · 控制暂停'):heartbeat&&now-heartbeat<6500?'控制暂停':expired?'配对失效':socket?'同步中':'重连中'
  $('flight').textContent=action?'停止自动操作':ground?'起飞':'降落'
- $('msg').textContent=expired?'配对无效或已占用，请重新扫码':!online&&ping>=350?'公网延迟过高 · 已暂停控制':!online?'控制中断 · 等待电脑响应':!host||now-applied>650?'链路在线 · 等待飞行反馈':!video?'等待视频':''
+ $('msg').textContent=expired?'配对无效或已占用，请重新扫码':!online&&ping>=350?'控制回执中断 · 心跳延迟高':!online?'控制中断 · 等待电脑响应':!host||now-applied>650?'链路在线 · 等待飞行反馈':!video?'等待视频':''
  $('metrics').textContent='收包 RTT '+(online?rtt+'ms':'—')+' · 视频 '+(video?delay+'ms '+(fps||'—')+' FPS':'—')
- $('net').textContent=(route===3?'HTTPS 直连 ':route>=2?'HTTPS 中继 ':route?'备用 WS ':'WS ')+(['连接中','已连接','关闭中','断开'][socket?.readyState??3])+' · 心跳 '+(heartbeat?new Date(heartbeat).toLocaleTimeString():'—')+' · '+(ping==null?'—':ping+'ms')+' · 重试 '+retries+' · WebRTC 未使用'
+ $('net').textContent=(route===3?'HTTPS 直连 ':route>=2?'HTTPS 中继 ':route?'备用 WS ':'WS ')+(['连接中','已连接','关闭中','断开'][socket?.readyState??3])+(direct()?' · 直连':' · 中继')+' · 心跳 '+(heartbeat?new Date(heartbeat).toLocaleTimeString():'—')+' · '+(ping==null?'—':ping+'ms')+' · 重试 '+retries+(room?' · '+edge+' '+room.slice(0,6)+' · 在途 '+outstanding+' · 电脑RTT '+(pcPing||'—')+'ms · 到达/调度/回传 '+[leg,execution,back].map(n=>Number.isFinite(n)&&applied&&now-applied<650?n:'—').join('/')+'ms':'')
  if(socket&&now-Math.max(heartbeat,started,last)>12000){reason='heartbeat-timeout';timeouts++;trace("heartbeat-timeout");route=(route+1)%gateways.length;retry()}
 },150)
 open()
