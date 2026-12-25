@@ -36,6 +36,10 @@ export function connect(on:(live:boolean)=>void){
  remote.live=false;remote.axes.fill(0);demand.fill(0);action='';last=0
  }
  let sample=()=>{}
+ let peer:RTCPeerConnection|undefined,dc:RTCDataChannel|undefined
+ let directAt=0
+ function directLive(){return dc?.readyState==='open'&&performance.now()-directAt<350&&directAt>0}
+ function closePeer(){directAt=0;dc=undefined;peer?.close();peer=undefined}
  function open(){
  const gateway=netlify&&alternate?'wss://nuaa-flight-link.pages.dev':relay
  const url=online?gateway+'/ws/'+room+'/host':'ws://'+location.host+'/host'
@@ -75,10 +79,6 @@ export function connect(on:(live:boolean)=>void){
  button.onclick=()=>{requested=false;s.send(JSON.stringify({op:paired?'stop':'pair'}))}
  s.onclose=e=>{closePeer();if(netlify)alternate=!alternate;logFlight("host-ws-close",String(e.code));stop();button.disabled=true;info.textContent='服务断开 · 重试中';setTimeout(open,Math.min(10000,700*2**attempt++))}
  function reset(){secret=ip="";beat=retries=0;lag=null;paired=false;button.textContent='手机遥控 · 生成二维码';info.replaceChildren()}
- let peer:RTCPeerConnection|undefined,dc:RTCDataChannel|undefined
- let directAt=0
- function directLive(){return dc?.readyState==='open'&&performance.now()-directAt<350&&directAt>0}
- function closePeer(){directAt=0;dc=undefined;peer?.close();peer=undefined}
  async function offer(){
    if(!('RTCPeerConnection' in window))return
    const pc=peer=new RTCPeerConnection({iceServers:[]})
